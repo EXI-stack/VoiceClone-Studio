@@ -1,0 +1,17 @@
+PySide6>=6.6.0
+f5-tts
+faster-whisper
+transformers>=4.40.0
+huggingface-hub
+safetensors
+ruaccent
+onnxruntime
+scipy
+soundfile
+sounddevice
+av
+numpy
+fastapi
+uvicorn
+pyttsx3
+imageio-ffmpeg
