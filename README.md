@@ -38,7 +38,7 @@
 Требуется **Python 3.10 или 3.11** (на 3.13+ часть аудио- и CUDA-пакетов может быть недоступна).
 
 ```bash
-git clone [https://github.com/EXI-stack/VoiceClone-Studio.git](https://github.com/EXI-stack/VoiceClone-Studio.git)
+git clone https://github.com/EXI-stack/VoiceClone-Studio.git
 cd VoiceClone-Studio
 
 python3.11 -m venv .venv
@@ -46,9 +46,9 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 
 # Для NVIDIA GPU (CUDA 12.4):
-pip install torch torchaudio torchvision --index-url [https://download.pytorch.org/whl/cu124](https://download.pytorch.org/whl/cu124)
+pip install torch torchaudio torchvision --index-url https://download.pytorch.org/whl/cu124
 # Либо только для CPU:
-# pip install torch torchaudio torchvision --index-url [https://download.pytorch.org/whl/cpu](https://download.pytorch.org/whl/cpu)
+# pip install torch torchaudio torchvision --index-url https://download.pytorch.org/whl/cpu
 
 pip install -r requirements.txt
 python main.py
