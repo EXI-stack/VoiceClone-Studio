@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 import config
+from core.model_integrity import download_pinned_snapshot, revision_matches
 from config import (
     ACCENTIK_REPO_ID,
     CHUNK_MAX_CHARS,
@@ -504,7 +505,12 @@ class RussianAccentizer:
     @classmethod
     def is_accentik_downloaded(cls) -> bool:
         d = cls.get_accentik_dir()
-        return (d / "model.safetensors").exists() and (d / "config.json").exists()
+        revision = getattr(config, "ACCENTIK_REVISION", None)
+        return (
+            (d / "model.safetensors").exists()
+            and (d / "config.json").exists()
+            and revision_matches(d, revision)
+        )
 
     @classmethod
     def get_ruaccent_dir(cls) -> Path:
@@ -536,17 +542,10 @@ class RussianAccentizer:
                 return
             accentik_dir = cls.get_accentik_dir()
             revision = getattr(config, "ACCENTIK_REVISION", None)
+            if not revision:
+                raise RuntimeError("Для Accentik не задана закреплённая ACCENTIK_REVISION в config.py.")
             if not cls.is_accentik_downloaded():
-                from huggingface_hub import snapshot_download
-
-                accentik_dir.mkdir(parents=True, exist_ok=True)
-                dl_kwargs: Dict[str, Any] = {
-                    "repo_id": ACCENTIK_REPO_ID,
-                    "local_dir": str(accentik_dir),
-                }
-                if revision:
-                    dl_kwargs["revision"] = revision
-                snapshot_download(**dl_kwargs)
+                download_pinned_snapshot(ACCENTIK_REPO_ID, revision, accentik_dir)
 
             from transformers import AutoModel, AutoTokenizer
 

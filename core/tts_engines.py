@@ -27,7 +27,12 @@ from config import (
     F5_RU_CKPT_FILENAME,
     F5_RU_REPO_ID,
     F5_RU_VOCAB_FILENAME,
+    F5_RU_REVISION,
     MODELS_DIR,
+    VOCOS_REPO_ID,
+    VOCOS_REVISION,
+    SILERO_MODEL_SHA256,
+    SILERO_MODEL_URL,
     PARAGRAPH_PAUSE_MS,
     SENTENCE_PAUSE_MS,
     TARGET_RMS,
@@ -36,6 +41,9 @@ from config import (
 from core.audio_matching import AudioMatcherAndExporter
 from core.audio_processor import AudioPreprocessor, LongAudioStitcher
 from core.text_processor import LongTextProcessor, TextChunk
+from core.model_integrity import (
+    download_pinned_snapshot, revision_matches, verify_sha256, write_sha256_sidecar,
+)
 from database import DatabaseManager
 
 
@@ -154,6 +162,7 @@ class F5TTSRussianEngine(BaseTTSEngine):
                 hf_hub_download(
                     repo_id=F5_RU_REPO_ID,
                     filename=filename,
+                    revision=F5_RU_REVISION,
                     cache_dir=str(MODELS_DIR),
                     local_files_only=True,
                 )
@@ -163,6 +172,7 @@ class F5TTSRussianEngine(BaseTTSEngine):
                 hf_hub_download(
                     repo_id=F5_RU_REPO_ID,
                     filename=filename,
+                    revision=F5_RU_REVISION,
                     cache_dir=str(MODELS_DIR),
                     local_files_only=False,
                 )
@@ -212,10 +222,14 @@ class F5TTSRussianEngine(BaseTTSEngine):
         from f5_tts.api import F5TTS
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
+        vocos_dir = MODELS_DIR / "vocos"
+        if not revision_matches(vocos_dir, VOCOS_REVISION):
+            download_pinned_snapshot(VOCOS_REPO_ID, VOCOS_REVISION, vocos_dir)
         self._f5 = F5TTS(
             model="F5TTS_v1_Base",
             ckpt_file=ckpt_file,
             vocab_file=vocab_file,
+            vocoder_local_path=str(vocos_dir),
             device=device,
         )
         self._loaded_ckpt_key = ckpt_key
@@ -431,28 +445,33 @@ class SileroV5RussianEngine(BaseTTSEngine):
         local_pt = MODELS_DIR / "silero_v5_ru.pt"
         MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
+        sidecar = Path(str(local_pt) + ".sha256")
         if local_pt.exists() and local_pt.stat().st_size < self._MIN_VALID_PT_BYTES:
             local_pt.unlink(missing_ok=True)
+            sidecar.unlink(missing_ok=True)
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         if local_pt.exists():
             try:
+                verify_sha256(local_pt, SILERO_MODEL_SHA256, sidecar, create_sidecar=True)
                 self._model = torch.package.PackageImporter(str(local_pt)).load_pickle("tts_models", "model")
                 self._model.to(device)
                 return
             except Exception:
                 local_pt.unlink(missing_ok=True)
+                sidecar.unlink(missing_ok=True)
                 self._model = None
 
-        url = "https://models.silero.ai/models/tts/ru/v5_ru.pt"
         tmp_pt = MODELS_DIR / f"silero_v5_ru.pt.part.{os.getpid()}.{int(time.time() * 1000)}"
         try:
-            torch.hub.download_url_to_file(url, str(tmp_pt))
+            torch.hub.download_url_to_file(SILERO_MODEL_URL, str(tmp_pt))
             if not tmp_pt.exists() or tmp_pt.stat().st_size < self._MIN_VALID_PT_BYTES:
                 raise RuntimeError("Скачанный файл модели Silero v5 повреждён или неполный.")
+            digest = verify_sha256(tmp_pt, SILERO_MODEL_SHA256)
             loaded_model = torch.package.PackageImporter(str(tmp_pt)).load_pickle("tts_models", "model")
             os.replace(str(tmp_pt), str(local_pt))
+            write_sha256_sidecar(local_pt, digest)
             self._model = loaded_model
             self._model.to(device)
         finally:

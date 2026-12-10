@@ -8,16 +8,24 @@ import torch
 
 from config import (
     ACCENTIK_REPO_ID,
+    ACCENTIK_REVISION,
     DATASETS_DIR,
     F5_RU_CKPT_FILENAME,
     F5_RU_REPO_ID,
+    F5_RU_REVISION,
     F5_RU_VOCAB_FILENAME,
     MODELS_DIR,
+    SILERO_MODEL_SHA256,
+    SILERO_MODEL_URL,
     VOCOS_REPO_ID,
+    VOCOS_REVISION,
     WHISPER_MODEL_SIZES,
 )
 from core.asr_engine import ASREngine
 from core.text_processor import RussianAccentizer
+from core.model_integrity import (
+    download_pinned_snapshot, revision_matches, verify_sha256, write_sha256_sidecar,
+)
 
 _INCOMPLETE_SUFFIXES = (".incomplete", ".part", ".lock", ".tmp")
 
@@ -72,16 +80,20 @@ MODEL_LICENSES: Dict[str, Dict[str, Any]] = {
     },
     "accentik": {
         "model_title": "Accentik (TeraSpace/accentik)",
-        "license_type": "MIT",
-        "short_badge": "MIT",
+        "license_type": "accentik-openrail-m-public-attribution (custom) + LICENSE-OPENRAIL",
+        "short_badge": "Custom attribution",
         "is_non_commercial": False,
-        "commercial_status": "Разрешено личное и коммерческое использование",
-        "source": "TeraSpace/accentik (HuggingFace)",
+        "commercial_status": "Личное и коммерческое использование разрешено при соблюдении LICENSE / LICENSE-OPENRAIL; публичным проектам нужна атрибуция",
+        "source": "TeraSpace/accentik (Hugging Face model card and license)",
         "summary": (
-            "Контекстная модель расстановки ударений Accentik (RuModernBERT) распространяется под лицензией MIT. "
-            "Допускается использование в личных и коммерческих проектах."
+            "Accentik использует собственную лицензию accentik-openrail-m-public-attribution совместно с LICENSE-OPENRAIL. "
+            "Карточка модели разрешает бесплатное личное и коммерческое использование при соблюдении условий; "
+            "публичный проект должен разместить видимую атрибуцию TeraSpace со ссылкой на модель. Это не MIT."
         ),
-        "warning": "",
+        "warning": (
+            "Перед распространением или коммерческим использованием прочитайте оба файла лицензии upstream: LICENSE и LICENSE-OPENRAIL. "
+            "Публичный проект обязан включить видимую атрибуцию: Russian word stress powered by Accentik by TeraSpace."
+        ),
     },
     "ruaccent": {
         "model_title": "RUAccent Turbo 3.1",
@@ -98,16 +110,19 @@ MODEL_LICENSES: Dict[str, Dict[str, Any]] = {
     },
     "vocal_separator": {
         "model_title": "Hybrid Demucs AI Isolation",
-        "license_type": "MIT",
-        "short_badge": "MIT",
+        "license_type": "MIT for code; model-weight terms must be checked separately",
+        "short_badge": "Check weights",
         "is_non_commercial": False,
-        "commercial_status": "Разрешено личное и коммерческое использование",
-        "source": "torchaudio HDEMUCS_HIGH_MUSDB_PLUS (Meta Research / Demucs)",
+        "commercial_status": "Не делать вывод о коммерческих правах на веса без проверки их источника",
+        "source": "torchaudio HDEMUCS_HIGH_MUSDB_PLUS / Demucs",
         "summary": (
-            "Модель отделения голоса от музыки Hybrid Demucs (torchaudio) распространяется по лицензии MIT. "
-            "Разрешено личное и коммерческое использование."
+            "Лицензия MIT на исходный код Demucs сама по себе не подтверждает лицензию обучающих весов "
+            "и права на обучающие данные. Условия конкретных весов нужно проверять отдельно."
         ),
-        "warning": "",
+        "warning": (
+            "В этом каталоге нельзя считать коммерческое использование весов Hybrid Demucs автоматически разрешённым. "
+            "Проверьте условия upstream-модели и датасета перед распространением результата."
+        ),
     },
     "faster_whisper": {
         "model_title": "Faster-Whisper (CTranslate2)",
@@ -117,8 +132,8 @@ MODEL_LICENSES: Dict[str, Dict[str, Any]] = {
         "commercial_status": "Разрешено личное и коммерческое использование",
         "source": "Systran / deepdml (конвертация OpenAI Whisper)",
         "summary": (
-            "Веса Whisper и оптимизированные модели Faster-Whisper распространяются под лицензией MIT. "
-            "Разрешено личное и коммерческое использование."
+            "Модели tiny/small/medium в репозиториях Systran помечены MIT. "
+            "large-v3-turbo в репозитории deepdml помечена Apache-2.0; исходный OpenAI Whisper также имеет отдельные условия."
         ),
         "warning": "",
     },
@@ -162,6 +177,18 @@ class ModelAndVRAMManager:
     def get_model_license_info(model_key: str) -> Dict[str, Any]:
         raw_key = (model_key or "").strip().lower()
         if raw_key.startswith("faster_whisper"):
+            if "large-v3-turbo" in raw_key:
+                result = dict(MODEL_LICENSES["faster_whisper"])
+                result.update({
+                    "model_title": "Faster-Whisper large-v3-turbo (deepdml)",
+                    "license_type": "Apache-2.0",
+                    "short_badge": "Apache-2.0",
+                    "source": "deepdml/whisper-large-v3-turbo (Hugging Face)",
+                    "summary": "Репозиторий deepdml/whisper-large-v3-turbo помечен Apache-2.0.",
+                    "warning": "Проверьте также условия базовой модели Whisper и применимые требования к атрибуции.",
+                })
+                result["key"] = model_key
+                return result
             norm_key = "faster_whisper"
         elif "xtts" in raw_key:
             norm_key = "xtts_v2"
@@ -809,23 +836,24 @@ class ModelAndVRAMManager:
             f5_dir = MODELS_DIR / "models--Misha24-10--F5-TTS_RUSSIAN"
             cls._cleanup_incomplete_downloads(f5_dir)
             log("Скачивание и проверка весов F5-TTS Russian (~1.35 ГБ)...")
-            from huggingface_hub import hf_hub_download, snapshot_download
+            from huggingface_hub import hf_hub_download
 
             ckpt = hf_hub_download(
                 repo_id=F5_RU_REPO_ID,
                 filename=F5_RU_CKPT_FILENAME,
+                revision=F5_RU_REVISION,
                 cache_dir=str(MODELS_DIR),
             )
             hf_hub_download(
                 repo_id=F5_RU_REPO_ID,
                 filename=F5_RU_VOCAB_FILENAME,
+                revision=F5_RU_REVISION,
                 cache_dir=str(MODELS_DIR),
             )
-            log(f"Проверка и кэширование вокодера Vocos ({VOCOS_REPO_ID})...")
-            try:
-                snapshot_download(repo_id=VOCOS_REPO_ID)
-            except Exception:
-                pass
+            log(f"Скачивание закреплённой ревизии вокодера Vocos ({VOCOS_REPO_ID})...")
+            vocos_dir = MODELS_DIR / "vocos"
+            if not revision_matches(vocos_dir, VOCOS_REVISION):
+                download_pinned_snapshot(VOCOS_REPO_ID, VOCOS_REVISION, vocos_dir)
             return f"Модель F5-TTS Russian и вокодер готовы ({Path(ckpt).name})"
 
         if model_key == "faster_whisper":
@@ -838,15 +866,11 @@ class ModelAndVRAMManager:
 
         if model_key == "accentik":
             log("Скачивание нейросети ударений Accentik (TeraSpace/accentik, ~140 МБ)...")
-            from huggingface_hub import snapshot_download
-
             accentik_dir = MODELS_DIR / "accentik"
             accentik_dir.mkdir(parents=True, exist_ok=True)
             cls._cleanup_incomplete_downloads(accentik_dir)
-            snapshot_download(
-                repo_id=ACCENTIK_REPO_ID,
-                local_dir=str(accentik_dir),
-            )
+            if not revision_matches(accentik_dir, ACCENTIK_REVISION):
+                download_pinned_snapshot(ACCENTIK_REPO_ID, ACCENTIK_REVISION, accentik_dir)
             cls._cleanup_incomplete_downloads(accentik_dir)
             if not RussianAccentizer.is_accentik_downloaded():
                 raise RuntimeError("Файлы модели Accentik скачались не полностью. Повторите попытку.")
@@ -883,23 +907,32 @@ class ModelAndVRAMManager:
             log("Скачивание модели Silero TTS v5 RU (~95 МБ)...")
             MODELS_DIR.mkdir(parents=True, exist_ok=True)
             silero_file = MODELS_DIR / "silero_v5_ru.pt"
+            sidecar = Path(str(silero_file) + ".sha256")
             min_valid_bytes = 30 * 1024 * 1024
-            if silero_file.exists() and silero_file.stat().st_size < min_valid_bytes:
-                silero_file.unlink(missing_ok=True)
+            if silero_file.exists():
+                try:
+                    if silero_file.stat().st_size < min_valid_bytes:
+                        raise RuntimeError("Файл Silero меньше ожидаемого минимального размера.")
+                    verify_sha256(silero_file, SILERO_MODEL_SHA256, sidecar, create_sidecar=True)
+                    _ = torch.package.PackageImporter(str(silero_file)).load_pickle("tts_models", "model")
+                except Exception:
+                    silero_file.unlink(missing_ok=True)
+                    sidecar.unlink(missing_ok=True)
 
             if not silero_file.exists():
-                url = "https://models.silero.ai/models/tts/ru/v5_ru.pt"
                 tmp_pt = MODELS_DIR / f"silero_v5_ru.pt.part.{os.getpid()}.{int(time.time() * 1000)}"
                 try:
-                    torch.hub.download_url_to_file(url, str(tmp_pt))
+                    torch.hub.download_url_to_file(SILERO_MODEL_URL, str(tmp_pt))
                     if not tmp_pt.exists() or tmp_pt.stat().st_size < min_valid_bytes:
                         raise RuntimeError("Скачанный файл Silero v5 повреждён или неполный.")
+                    digest = verify_sha256(tmp_pt, SILERO_MODEL_SHA256)
                     _ = torch.package.PackageImporter(str(tmp_pt)).load_pickle("tts_models", "model")
                     os.replace(str(tmp_pt), str(silero_file))
+                    write_sha256_sidecar(silero_file, digest)
                 finally:
                     if tmp_pt.exists():
                         tmp_pt.unlink(missing_ok=True)
-            return f"Модель Silero v5 RU сохранена и проверена ({silero_file.name})"
+            return f"Модель Silero v5 RU сохранена и проверена SHA-256 ({silero_file.name})"
 
         if model_key == "vocal_separator":
             log("Скачивание модели AI-очистки голоса Hybrid Demucs...")
@@ -947,6 +980,8 @@ class ModelAndVRAMManager:
                 shutil.rmtree(target, ignore_errors=True)
             else:
                 target.unlink(missing_ok=True)
+        if model_key == "silero_ru":
+            Path(str(target) + ".sha256").unlink(missing_ok=True)
         return f"Модель «{model_key}» удалена с диска."
 
     @classmethod

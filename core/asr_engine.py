@@ -4,7 +4,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import torch
 
-from config import MODELS_DIR
+from config import MODELS_DIR, WHISPER_MODEL_REVISIONS
+from core.model_integrity import revision_matches, write_revision_marker
 
 WHISPER_HF_REPOS: Dict[str, str] = {
     "tiny": "Systran/faster-whisper-tiny",
@@ -43,7 +44,8 @@ class ASREngine:
     @classmethod
     def is_model_downloaded(cls, model_size: str) -> bool:
         dl_root = cls.get_model_dir(model_size)
-        if not dl_root.exists():
+        revision = WHISPER_MODEL_REVISIONS.get(model_size)
+        if not dl_root.exists() or not revision_matches(dl_root, revision):
             return False
         if cls._is_valid_model_folder(dl_root):
             return True
@@ -56,11 +58,21 @@ class ASREngine:
     def ensure_model_downloaded(cls, model_size: str) -> Path:
         dl_root = cls.get_model_dir(model_size)
         dl_root.mkdir(parents=True, exist_ok=True)
-        if cls._is_valid_model_folder(dl_root):
+        revision = WHISPER_MODEL_REVISIONS.get(model_size)
+        if not revision:
+            raise RuntimeError(f"Для Faster-Whisper '{model_size}' не закреплена ревизия в config.py.")
+        has_current_revision = revision_matches(dl_root, revision)
+        if has_current_revision and cls._is_valid_model_folder(dl_root):
             return dl_root
+        if has_current_revision:
+            for candidate_bin in dl_root.rglob("model.bin"):
+                if cls._is_valid_model_folder(candidate_bin.parent):
+                    return candidate_bin.parent
+        else:
+            # Old/untracked downloads may not match the pinned commit. Re-download
+            # into the same local_dir so Hugging Face updates files from that revision.
+            pass
         for candidate_bin in dl_root.rglob("model.bin"):
-            if cls._is_valid_model_folder(candidate_bin.parent):
-                return candidate_bin.parent
             try:
                 if candidate_bin.stat().st_size < _MIN_MODEL_BIN_BYTES:
                     candidate_bin.unlink(missing_ok=True)
@@ -70,17 +82,13 @@ class ASREngine:
         from huggingface_hub import snapshot_download
 
         repo_id = WHISPER_HF_REPOS.get(model_size, f"Systran/faster-whisper-{model_size}")
+        kwargs = {"repo_id": repo_id, "revision": revision, "local_dir": str(dl_root)}
         try:
-            snapshot_download(
-                repo_id=repo_id,
-                local_dir=str(dl_root),
-            )
+            snapshot_download(**kwargs)
         except TypeError:
-            snapshot_download(
-                repo_id=repo_id,
-                local_dir=str(dl_root),
-                local_dir_use_symlinks=False,
-            )
+            kwargs["local_dir_use_symlinks"] = False
+            snapshot_download(**kwargs)
+        write_revision_marker(dl_root, revision)
 
         if cls._is_valid_model_folder(dl_root):
             return dl_root

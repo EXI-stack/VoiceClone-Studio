@@ -18,12 +18,16 @@ from config import (
     F5_RU_CKPT_FILENAME,
     F5_RU_REPO_ID,
     F5_RU_VOCAB_FILENAME,
+    F5_RU_REVISION,
     FINETUNE_DEFAULT_CONFIG,
     MODELS_DIR,
+    VOCOS_REPO_ID,
+    VOCOS_REVISION,
 )
 from core.asr_engine import ASREngine
 from core.audio_processor import AudioPreprocessor
 from core.text_processor import RussianAccentizer
+from core.model_integrity import download_pinned_snapshot, revision_matches
 
 
 @dataclass
@@ -342,11 +346,13 @@ class VoiceTrainerPipeline:
         base_ckpt = hf_hub_download(
             repo_id=F5_RU_REPO_ID,
             filename=F5_RU_CKPT_FILENAME,
+            revision=F5_RU_REVISION,
             cache_dir=str(MODELS_DIR),
         )
         base_vocab = hf_hub_download(
             repo_id=F5_RU_REPO_ID,
             filename=F5_RU_VOCAB_FILENAME,
+            revision=F5_RU_REVISION,
             cache_dir=str(MODELS_DIR),
         )
 
@@ -362,10 +368,14 @@ class VoiceTrainerPipeline:
         from f5_tts.api import F5TTS
         from f5_tts.model.utils import list_str_to_idx
 
+        vocos_dir = MODELS_DIR / "vocos"
+        if not revision_matches(vocos_dir, VOCOS_REVISION):
+            download_pinned_snapshot(VOCOS_REPO_ID, VOCOS_REVISION, vocos_dir)
         f5_wrapper = F5TTS(
             model="F5TTS_v1_Base",
             ckpt_file=str(base_ckpt),
             vocab_file=str(out_vocab),
+            vocoder_local_path=str(vocos_dir),
             device=device,
         )
 

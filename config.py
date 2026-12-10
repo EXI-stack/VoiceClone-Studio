@@ -80,12 +80,32 @@ PARAGRAPH_PAUSE_MS = 750
 TARGET_RMS = 0.12
 DEFAULT_CFG_STRENGTH = 2.0
 
+# Hugging Face model revisions are immutable commit references, not moving `main` branches.
+# Update these pins only after reviewing the upstream model files and license.
 F5_RU_REPO_ID = "Misha24-10/F5-TTS_RUSSIAN"
+F5_RU_REVISION = "433e98cd95f897c6e969688653e014dd0a81e1fb"
 F5_RU_CKPT_FILENAME = "F5TTS_v1_Base_v2/model_last_inference.safetensors"
 F5_RU_VOCAB_FILENAME = "F5TTS_v1_Base/vocab.txt"
+
 VOCOS_REPO_ID = "charactr/vocos-mel-24khz"
+VOCOS_REVISION = "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21"
 
 ACCENTIK_REPO_ID = "TeraSpace/accentik"
+ACCENTIK_REVISION = "daad4bfd2bdc795fcf4d0dd5346c009036af56b9"
+
+# Faster-Whisper model repositories are pinned to full immutable commit SHAs.
+WHISPER_MODEL_REVISIONS: Dict[str, str] = {
+    "tiny": "d90ca5fe260221311c53c58e660288d3deb8d356",
+    "small": "536b0662742c02347bc0e980a01041f333bce120",
+    "medium": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+    "large-v3-turbo": "8283ed00b2421d2fd0a01a0f844e3531aebb1e25",
+}
+
+# Silero distributes this .pt file from a direct URL. No publisher-provided
+# SHA-256 checksum was available to verify at the time these changes were made.
+# Keep empty until an official digest is published and independently verified.
+SILERO_MODEL_URL = "https://models.silero.ai/models/tts/ru/v5_ru.pt"
+SILERO_MODEL_SHA256 = ""
 
 ACCENT_MODEL_ENGINES: Dict[str, str] = {
     "accentik": "Accentik (TeraSpace/accentik — контекстная RuModernBERT + буква ё, ~140 МБ) [Рекомендуется]",

@@ -1,10 +1,12 @@
+# Human-readable dependency mirror. Canonical uv manifest: pyproject.toml.
+# PyTorch / TorchAudio / TorchVision are installed separately from the chosen official index.
 PySide6>=6.6.0
 f5-tts
 faster-whisper
-transformers>=4.40.0
+transformers>=5.15.1,<6
 huggingface-hub
 safetensors
-ruaccent
+ruaccent==1.6.0
 onnxruntime
 scipy
 soundfile
